@@ -1,0 +1,660 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Palu API",
+    "version": "0.1.0",
+    "description": "Group savings and lending — auth endpoints.\n\n## Register from Swagger (order matters)\n\n1. **POST /api/v1/auth/sms/send** — Body: `phone` (E.164, e.g. +15551234567), `purpose`: **register**. Response **204** = OK.\n2. Read the **6-digit code**. If `SMS_DRY_RUN=true` in `.env`, the code is **logged in the terminal** running the API (no real SMS).\n3. **POST /api/v1/auth/register** — Same `phone`, paste `smsCode`, plus `username`, `email`, `firstName`, `lastName`, `password`.\n\n## Troubleshooting (only if register/login fails)\n\nThis page is **not** showing a live error. If **POST /auth/register** returns **500** and the API terminal logs `column \"password_hash\" does not exist`, run `palu-api/migrations/001_add_password_hash_to_users.sql` in **Supabase → SQL Editor** for the **same project** as `DATABASE_URL` in `.env`, then retry."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Same origin as this server"
+    }
+  ],
+  "tags": [
+    { "name": "Health" },
+    { "name": "Auth" },
+    { "name": "Groups" }
+  ],
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Health check",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok"],
+                  "properties": {
+                    "ok": { "type": "boolean", "example": true }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sms/send": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Send SMS OTP",
+        "description": "Step **1** of register/login. Sends a 6-digit code. With SMS dry-run, check the **API server console** for the code. Rate limited.",
+        "operationId": "postAuthSmsSend",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOtpRequest"
+              },
+              "examples": {
+                "register": {
+                  "value": {
+                    "phone": "+15551234567",
+                    "purpose": "register"
+                  }
+                },
+                "login": {
+                  "value": {
+                    "phone": "+15551234567",
+                    "purpose": "login"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Code sent (no body)" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register",
+        "description": "Step **2** after **POST /auth/sms/send** with `purpose: register`. Reuses the same `phone` and the `smsCode` you received (or saw in the server log).",
+        "operationId": "postAuthRegister",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              },
+              "examples": {
+                "afterSms": {
+                  "summary": "Use phone + smsCode from previous step",
+                  "value": {
+                    "username": "janedoe",
+                    "email": "jane@example.com",
+                    "phone": "+15551234567",
+                    "firstName": "Jane",
+                    "lastName": "Doe",
+                    "password": "securePass12",
+                    "smsCode": "123456"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSuccess"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login with email and password",
+        "operationId": "postAuthLogin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSuccess"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/v1/auth/login/phone": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login with phone OTP",
+        "description": "Requires a valid SMS code from POST /auth/sms/send with purpose login.",
+        "operationId": "postAuthLoginPhone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginPhoneRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSuccess"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/groups": {
+      "post": {
+        "tags": ["Groups"],
+        "summary": "Create group",
+        "description": "Creates a savings group, assigns you as **organizer**, and generates an **invite code** for members to join.",
+        "operationId": "postGroups",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateGroupRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GroupDetailResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" }
+        }
+      },
+      "get": {
+        "tags": ["Groups"],
+        "summary": "List my groups",
+        "operationId": "getGroups",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["groups"],
+                  "properties": {
+                    "groups": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/GroupListItem" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" }
+        }
+      }
+    },
+    "/api/v1/groups/join": {
+      "post": {
+        "tags": ["Groups"],
+        "summary": "Join group by invite code",
+        "operationId": "postGroupsJoin",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/JoinGroupRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Joined",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GroupDetailResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/api/v1/groups/{groupId}": {
+      "get": {
+        "tags": ["Groups"],
+        "summary": "Get group detail",
+        "description": "Organizers receive **invite** (code + optional web join URL). Invite code is not shown to regular members.",
+        "operationId": "getGroupById",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GroupDetailResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/groups/{groupId}/members": {
+      "get": {
+        "tags": ["Groups"],
+        "summary": "List group members",
+        "operationId": "getGroupMembers",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["members"],
+                  "properties": {
+                    "members": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/GroupMemberPublic" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/groups/{groupId}/invite/rotate": {
+      "post": {
+        "tags": ["Groups"],
+        "summary": "Rotate invite code",
+        "description": "Organizer only. Invalidates the previous code and link.",
+        "operationId": "postGroupInviteRotate",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["invite"],
+                  "properties": {
+                    "invite": { "$ref": "#/components/schemas/GroupInvite" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/UnauthorizedJwt" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "JWT from POST /auth/login or /auth/register"
+      }
+    },
+    "schemas": {
+      "SendOtpRequest": {
+        "type": "object",
+        "required": ["phone", "purpose"],
+        "properties": {
+          "phone": {
+            "type": "string",
+            "minLength": 8,
+            "description": "Phone number; normalized to E.164 (e.g. +15551234567)."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": ["register", "login"]
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "phone",
+          "firstName",
+          "lastName",
+          "password",
+          "smsCode"
+        ],
+        "properties": {
+          "username": { "type": "string", "minLength": 2, "maxLength": 64 },
+          "email": { "type": "string", "format": "email" },
+          "phone": { "type": "string", "minLength": 8 },
+          "firstName": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "lastName": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "password": { "type": "string", "minLength": 8, "maxLength": 256 },
+          "smsCode": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 6,
+            "pattern": "^[0-9]{6}$"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 1 }
+        }
+      },
+      "LoginPhoneRequest": {
+        "type": "object",
+        "required": ["phone", "smsCode"],
+        "properties": {
+          "phone": { "type": "string", "minLength": 8 },
+          "smsCode": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 6,
+            "pattern": "^[0-9]{6}$"
+          }
+        }
+      },
+      "UserPublic": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "email",
+          "phone",
+          "first_name",
+          "last_name",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "username": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "phone": { "type": "string" },
+          "first_name": { "type": "string" },
+          "last_name": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AuthTokens": {
+        "type": "object",
+        "required": ["token", "expiresIn"],
+        "properties": {
+          "token": { "type": "string", "description": "JWT" },
+          "expiresIn": {
+            "type": "string",
+            "example": "7d",
+            "description": "JWT expiresIn value (see server env)"
+          }
+        }
+      },
+      "AuthSuccess": {
+        "type": "object",
+        "required": ["user", "auth"],
+        "properties": {
+          "user": { "$ref": "#/components/schemas/UserPublic" },
+          "auth": { "$ref": "#/components/schemas/AuthTokens" }
+        }
+      },
+      "CreateGroupRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "payoutSchedule",
+          "scheduleAnchorDate",
+          "minContribution",
+          "contributionMode"
+        ],
+        "properties": {
+          "name": { "type": "string", "maxLength": 200 },
+          "startsOn": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "nullable": true },
+          "endsOn": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "nullable": true },
+          "payoutSchedule": { "type": "string", "enum": ["biweekly", "monthly"] },
+          "scheduleAnchorDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "minContribution": { "type": "number", "minimum": 0, "exclusiveMinimum": true },
+          "contributionMode": { "type": "string", "enum": ["fixed", "flex"] },
+          "fixedContribution": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "nullable": true },
+          "defaultLoanInterestAnnualPct": { "type": "number", "minimum": 0, "maximum": 100, "nullable": true }
+        }
+      },
+      "JoinGroupRequest": {
+        "type": "object",
+        "required": ["inviteCode"],
+        "properties": {
+          "inviteCode": { "type": "string", "minLength": 4, "maxLength": 32 }
+        }
+      },
+      "GroupPublic": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_by_user_id",
+          "created_at",
+          "starts_on",
+          "ends_on",
+          "payout_schedule",
+          "schedule_anchor_date",
+          "min_contribution",
+          "contribution_mode",
+          "fixed_contribution",
+          "default_loan_interest_annual_pct"
+        ],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "created_by_user_id": { "type": "string", "format": "uuid" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "starts_on": { "type": "string", "nullable": true },
+          "ends_on": { "type": "string", "nullable": true },
+          "payout_schedule": { "type": "string", "enum": ["biweekly", "monthly"] },
+          "schedule_anchor_date": { "type": "string" },
+          "min_contribution": { "type": "string", "description": "Decimal string from NUMERIC" },
+          "contribution_mode": { "type": "string", "enum": ["fixed", "flex"] },
+          "fixed_contribution": { "type": "string", "nullable": true },
+          "default_loan_interest_annual_pct": { "type": "string", "nullable": true }
+        }
+      },
+      "GroupInvite": {
+        "type": "object",
+        "required": ["code"],
+        "properties": {
+          "code": { "type": "string" },
+          "join_url": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present when PUBLIC_WEB_JOIN_BASE is configured"
+          }
+        }
+      },
+      "GroupDetailResponse": {
+        "type": "object",
+        "required": ["group", "my_role", "member_count"],
+        "properties": {
+          "group": { "$ref": "#/components/schemas/GroupPublic" },
+          "my_role": { "type": "string", "enum": ["organizer", "member"] },
+          "member_count": { "type": "integer" },
+          "invite": { "$ref": "#/components/schemas/GroupInvite" }
+        }
+      },
+      "GroupListItem": {
+        "allOf": [
+          { "$ref": "#/components/schemas/GroupPublic" },
+          {
+            "type": "object",
+            "required": ["my_role", "member_count"],
+            "properties": {
+              "my_role": { "type": "string", "enum": ["organizer", "member"] },
+              "member_count": { "type": "integer" }
+            }
+          }
+        ]
+      },
+      "GroupMemberPublic": {
+        "type": "object",
+        "required": ["user_id", "username", "first_name", "last_name", "role", "joined_at"],
+        "properties": {
+          "user_id": { "type": "string", "format": "uuid" },
+          "username": { "type": "string" },
+          "first_name": { "type": "string" },
+          "last_name": { "type": "string" },
+          "role": { "type": "string", "enum": ["organizer", "member"] },
+          "joined_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string" }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Validation or business rule error",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Invalid credentials",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      },
+      "UnauthorizedJwt": {
+        "description": "Missing or invalid Bearer JWT",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Not allowed (e.g. not a group member)",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Resource not found",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Conflict (e.g. duplicate email or phone)",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorBody" }
+          }
+        }
+      }
+    }
+  }
+}
